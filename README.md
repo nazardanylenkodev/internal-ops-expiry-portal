@@ -1,8 +1,4 @@
-Bash
 
-cd ~/ops-expiry-portal
-
-cat <<'EOF' > README.md
 # Internal Ops Document & Expiry Alert System
 
 A full-stack internal operations portal for tracking company registration documents, permits, insurance policies, and compliance certificates with automatic expiration status calculation (`Active`, `Expiring Soon`, `Expired`), manual and scheduled reminders for document owners, and a persistent notification audit log (`expiry_alerts`).
