@@ -1,0 +1,36 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ops_expiry_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ops_expiry_db
+      POSTGRES_USER: admin_prj
+      POSTGRES_PASSWORD: 123456
+    ports:
+      - "5432:5432"
+    volumes:
+      - ops_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin_prj -d ops_expiry_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ops_expiry_backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: 4000
+      DATABASE_URL: postgresql://admin_prj:123456@postgres:5432/ops_expiry_db
+    ports:
+      - "4000:4000"
+
+volumes:
+  ops_pgdata:
