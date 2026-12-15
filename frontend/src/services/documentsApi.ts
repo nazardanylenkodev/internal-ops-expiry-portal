@@ -6,90 +6,90 @@ import type {
   UpdateDocumentPayload,
 } from '../types/document';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || 'http://localhost:4000';
+const API_KEY = (import.meta.env.VITE_API_KEY as string | undefined)?.trim() || '';
 
-export interface DocumentFilters {
-  status?: DocumentStatus | 'all';
-  search?: string;
+function buildHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra ?? {}) };
+  if (API_KEY) {
+    headers['x-api-key'] = API_KEY;
+  }
+  return headers;
 }
 
-export async function fetchDocuments(filters: DocumentFilters = {}): Promise<OpsDocument[]> {
-  const params = new URLSearchParams();
-
-  if (filters.status && filters.status !== 'all') {
-    params.set('status', filters.status);
+async function handleResponse<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    let message = `Request failed with status ${res.status}`;
+    try {
+      const data = await res.json();
+      if (data?.error) message = data.error;
+    } catch {
+      // ignore non-JSON body
+    }
+    throw new Error(message);
   }
-  if (filters.search && filters.search.trim()) {
-    params.set('search', filters.search.trim());
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function fetchDocuments(params?: {
+  status?: DocumentStatus | 'all';
+  search?: string;
+}): Promise<OpsDocument[]> {
+  const url = new URL(`${API_BASE}/api/documents`);
+  if (params?.status && params.status !== 'all') {
+    url.searchParams.set('status', params.status);
+  }
+  if (params?.search?.trim()) {
+    url.searchParams.set('search', params.search.trim());
   }
 
-  const queryString = params.toString();
-  const url = `${API_BASE_URL}/api/documents${queryString ? `?${queryString}` : ''}`;
-
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`Failed to fetch documents (${response.status})`);
-  }
-
-  return response.json();
+  const res = await fetch(url.toString(), { headers: buildHeaders() });
+  return handleResponse<OpsDocument[]>(res);
 }
 
 export async function createDocument(payload: CreateDocumentPayload): Promise<OpsDocument> {
-  const response = await fetch(`${API_BASE_URL}/api/documents`, {
+  const res = await fetch(`${API_BASE}/api/documents`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: buildHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   });
-
-  if (!response.ok) {
-    throw new Error(`Failed to create document (${response.status})`);
-  }
-
-  return response.json();
+  return handleResponse<OpsDocument>(res);
 }
 
 export async function updateDocument(
-  documentId: number,
-  payload: UpdateDocumentPayload
+  id: number,
+  payload: UpdateDocumentPayload,
 ): Promise<OpsDocument> {
-  const response = await fetch(`${API_BASE_URL}/api/documents/${documentId}`, {
+  const res = await fetch(`${API_BASE}/api/documents/${id}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers: buildHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   });
-
-  if (!response.ok) {
-    throw new Error(`Failed to update document (${response.status})`);
-  }
-
-  return response.json();
+  return handleResponse<OpsDocument>(res);
 }
 
-export async function deleteDocument(documentId: number): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}/api/documents/${documentId}`, {
+export async function deleteDocument(id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/documents/${id}`, {
     method: 'DELETE',
+    headers: buildHeaders(),
   });
-
-  if (!response.ok) {
-    throw new Error(`Failed to delete document (${response.status})`);
-  }
+  return handleResponse<void>(res);
 }
 
-export async function triggerDocumentReminder(documentId: number): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}/api/documents/${documentId}/remind`, {
+export async function triggerDocumentReminder(id: number) {
+  const res = await fetch(`${API_BASE}/api/documents/${id}/remind`, {
     method: 'POST',
+    headers: buildHeaders(),
   });
-
-  if (!response.ok) {
-    throw new Error(`Failed to trigger reminder (${response.status})`);
-  }
+  return handleResponse<{ document: OpsDocument; alert: ExpiryAlert }>(res);
 }
 
-export async function fetchExpiryAlerts(limit = 25): Promise<ExpiryAlert[]> {
-  const response = await fetch(`${API_BASE_URL}/api/documents/alerts?limit=${limit}`);
-  if (!response.ok) {
-    throw new Error(`Failed to fetch expiry alerts (${response.status})`);
-  }
-
-  return response.json();
+export async function fetchExpiryAlerts(limit = 30): Promise<ExpiryAlert[]> {
+  const url = new URL(`${API_BASE}/api/documents/alerts`);
+  url.searchParams.set('limit', String(limit));
+  const res = await fetch(url.toString(), { headers: buildHeaders() });
+  return handleResponse<ExpiryAlert[]>(res);
 }

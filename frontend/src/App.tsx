@@ -67,8 +67,36 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    reloadDocuments();
-  }, [reloadDocuments]);
+    let cancelled = false;
+
+    async function initialLoad() {
+      setLoading(true);
+      setError(null);
+      try {
+        const [docsData, alertsData] = await Promise.all([
+          fetchDocuments({ status: 'all' }),
+          fetchExpiryAlerts(25),
+        ]);
+        if (!cancelled) {
+          setAllDocuments(docsData);
+          setAlerts(alertsData);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to load data');
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void initialLoad();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const filteredDocuments = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -165,6 +193,7 @@ export function App() {
       />
 
       <DocumentForm
+        key={editingDoc?.id ?? 'new'}
         editingDocument={editingDoc}
         onCancelEdit={() => setEditingDoc(null)}
         onSubmitDocument={handleFormSubmit}

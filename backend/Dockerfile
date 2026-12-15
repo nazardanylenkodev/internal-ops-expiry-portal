@@ -1,16 +1,20 @@
-FROM node:22-alpine
+FROM node:22-alpine AS base
 
 WORKDIR /app/backend
 
-COPY package*.json ./
+COPY backend/package*.json ./
 RUN npm ci
 
-COPY tsconfig.json ./
-COPY src ./src
+COPY backend/tsconfig.json ./
+COPY backend/src ./src
+COPY shared /app/shared
+
+RUN npm run build
 
 ENV NODE_ENV=production
-ENV PORT=4000
 
+FROM base AS backend
 EXPOSE 4000
+CMD ["node", "dist/server.js"]
 
-CMD ["npx", "tsx", "src/server.ts"]
+FROM base AS worker

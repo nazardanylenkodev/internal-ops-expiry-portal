@@ -1,7 +1,25 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { Pool } from 'pg';
 
-dotenv.config({ path: '../backend/.env' });
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootEnvPath = path.resolve(__dirname, '../.env');
+const backendEnvPath = path.resolve(__dirname, '../backend/.env');
+
+if (fs.existsSync(rootEnvPath)) {
+  dotenv.config({ path: rootEnvPath });
+} else if (fs.existsSync(backendEnvPath)) {
+  dotenv.config({ path: backendEnvPath });
+} else {
+  dotenv.config();
+}
+
+if (!process.env.DATABASE_URL) {
+  console.error('Missing DATABASE_URL environment variable');
+  process.exit(1);
+}
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
@@ -86,7 +104,7 @@ async function runSeed() {
           doc.owner_email,
           doc.reminder_days_before,
           doc.status,
-        ]
+        ],
       );
     }
     console.log(`Seeded ${sampleDocuments.length} sample documents.`);

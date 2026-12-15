@@ -1,33 +1,41 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import cron from 'node-cron';
 import { Pool } from 'pg';
+import {
+  calculateDaysRemaining,
+  computeDocumentStatus,
+} from '../shared/documentStatus.js';
 
-dotenv.config({ path: '../backend/.env' });
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootEnvPath = path.resolve(__dirname, '../.env');
+const backendEnvPath = path.resolve(__dirname, '../backend/.env');
+
+if (fs.existsSync(rootEnvPath)) {
+  dotenv.config({ path: rootEnvPath });
+} else if (fs.existsSync(backendEnvPath)) {
+  dotenv.config({ path: backendEnvPath });
+} else {
+  dotenv.config();
+}
+
+if (!process.env.DATABASE_URL) {
+  console.error('Missing DATABASE_URL environment variable');
+  process.exit(1);
+}
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const MS_PER_DAY = 1000 * 60 * 60 * 24;
-
-function getDaysRemaining(expiresAt) {
-  const expiry = new Date(expiresAt);
-  const now = new Date();
-  const expiryUtc = Date.UTC(expiry.getUTCFullYear(), expiry.getUTCMonth(), expiry.getUTCDate());
-  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  return Math.floor((expiryUtc - todayUtc) / MS_PER_DAY);
-}
-
-function resolveStatus(daysRemaining, reminderDaysBefore) {
-  if (daysRemaining < 0) return 'expired';
-  if (daysRemaining <= reminderDaysBefore) return 'expiring_soon';
-  return 'active';
-}
 
 export async function runExpiryCheck() {
   const { rows } = await pool.query('SELECT * FROM documents ORDER BY id ASC');
   let alertsTriggered = 0;
 
   for (const doc of rows) {
-    const daysRemaining = getDaysRemaining(doc.expires_at);
-    const nextStatus = resolveStatus(daysRemaining, doc.reminder_days_before);
+    const daysRemaining = calculateDaysRemaining(doc.expires_at);
+    const nextStatus = computeDocumentStatus(doc.expires_at, doc.reminder_days_before);
 
     if (doc.status !== nextStatus) {
       await pool.query('UPDATE documents SET status = $1 WHERE id = $2', [nextStatus, doc.id]);
@@ -44,13 +52,13 @@ export async function runExpiryCheck() {
         INSERT INTO expiry_alerts (document_id, trigger_mode, days_remaining, recipient_email, channel)
         VALUES ($1, 'auto', $2, $3, 'log')
         `,
-        [doc.id, daysRemaining, doc.owner_email]
+        [doc.id, daysRemaining, doc.owner_email],
       );
 
       await pool.query('UPDATE documents SET last_notified_at = NOW() WHERE id = $1', [doc.id]);
       alertsTriggered += 1;
       console.log(
-        `[AUTO-ALERT] Document #${doc.id} "${doc.title}" (${nextStatus}, ${daysRemaining}d) -> ${doc.owner_email}`
+        `[AUTO-ALERT] Document #${doc.id} "${doc.title}" (${nextStatus}, ${daysRemaining}d) -> ${doc.owner_email}`,
       );
     }
   }

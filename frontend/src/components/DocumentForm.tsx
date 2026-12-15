@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import type { CreateDocumentPayload, OpsDocument } from '../types/document';
 
 interface DocumentFormProps {
@@ -28,28 +28,22 @@ export function DocumentForm({
   onCancelEdit,
   onSubmitDocument,
 }: DocumentFormProps) {
-  const [form, setForm] = useState(initialFormState);
+  const [form, setForm] = useState(() =>
+    editingDocument
+      ? {
+          title: editingDocument.title,
+          doc_type: editingDocument.doc_type,
+          registration_number: editingDocument.registration_number ?? '',
+          issued_at: toDateInputValue(editingDocument.issued_at),
+          expires_at: toDateInputValue(editingDocument.expires_at),
+          owner_name: editingDocument.owner_name,
+          owner_email: editingDocument.owner_email,
+          reminder_days_before: editingDocument.reminder_days_before,
+        }
+      : initialFormState
+  );
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (editingDocument) {
-      setForm({
-        title: editingDocument.title,
-        doc_type: editingDocument.doc_type,
-        registration_number: editingDocument.registration_number ?? '',
-        issued_at: toDateInputValue(editingDocument.issued_at),
-        expires_at: toDateInputValue(editingDocument.expires_at),
-        owner_name: editingDocument.owner_name,
-        owner_email: editingDocument.owner_email,
-        reminder_days_before: editingDocument.reminder_days_before,
-      });
-      setFormError(null);
-    } else {
-      setForm(initialFormState);
-      setFormError(null);
-    }
-  }, [editingDocument]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();

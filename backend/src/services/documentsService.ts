@@ -59,12 +59,26 @@ export class DocumentsService {
     const conditions: string[] = [];
     const values: unknown[] = [];
 
+    const computedStatusSql = `
+      CASE
+        WHEN ((expires_at::timestamptz AT TIME ZONE 'UTC')::date - (NOW() AT TIME ZONE 'UTC')::date) < 0 THEN 'expired'
+        WHEN ((expires_at::timestamptz AT TIME ZONE 'UTC')::date - (NOW() AT TIME ZONE 'UTC')::date) <= reminder_days_before THEN 'expiring_soon'
+        ELSE 'active'
+      END
+    `;
+
     if (filters.search && filters.search.trim()) {
       values.push(`%${filters.search.trim()}%`);
       const idx = values.length;
       conditions.push(
         `(title ILIKE $${idx} OR doc_type ILIKE $${idx} OR COALESCE(registration_number, '') ILIKE $${idx} OR owner_name ILIKE $${idx})`
       );
+    }
+
+    if (filters.status && filters.status !== 'all') {
+      values.push(filters.status);
+      const statusIdx = values.length;
+      conditions.push(`(${computedStatusSql}) = $${statusIdx}`);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -76,13 +90,7 @@ export class DocumentsService {
     `;
 
     const result = await this.pool.query<DocumentRow>(query, values);
-    const enriched = result.rows.map((row) => this.withComputedStatus(row));
-
-    if (filters.status && filters.status !== 'all') {
-      return enriched.filter((doc) => doc.status === filters.status);
-    }
-
-    return enriched;
+    return result.rows.map((row) => this.withComputedStatus(row));
   }
 
   async getDocumentById(id: number): Promise<DocumentRow | null> {
@@ -196,48 +204,69 @@ export class DocumentsService {
     return (result.rowCount ?? 0) > 0;
   }
 
-  async triggerReminder(
+async triggerReminder(
     id: number,
-    triggerMode: 'auto' | 'manual' = 'manual'
+    triggerMode: 'auto' | 'manual' = 'manual',
   ): Promise<{ document: DocumentRow; daysRemaining: number } | null> {
-    const doc = await this.getDocumentById(id);
-    if (!doc) {
-      return null;
+    const client = await this.pool.connect();
+
+    try {
+      await client.query('BEGIN');
+
+      const docResult = await client.query<DocumentRow>(
+        'SELECT * FROM documents WHERE id = $1 FOR UPDATE',
+        [id],
+      );
+      const rawDoc = docResult.rows[0];
+      if (!rawDoc) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+
+      const doc = this.withComputedStatus(rawDoc);
+      const daysRemaining = calculateDaysRemaining(doc.expires_at);
+
+      await client.query(
+        `
+        INSERT INTO expiry_alerts (document_id, trigger_mode, days_remaining, recipient_email, channel)
+        VALUES ($1, $2, $3, $4, 'log')
+        `,
+        [doc.id, triggerMode, daysRemaining, doc.owner_email],
+      );
+
+      const updated = await client.query<DocumentRow>(
+        `
+        UPDATE documents
+        SET last_notified_at = NOW(), status = $1
+        WHERE id = $2
+        RETURNING *
+        `,
+        [doc.status, doc.id],
+      );
+
+      const updatedRow = updated.rows[0];
+      if (!updatedRow) {
+        throw new Error('Failed to update document notification timestamp');
+      }
+
+      await client.query('COMMIT');
+
+      console.log(
+        `[REMINDER:${triggerMode.toUpperCase()}] Doc #${doc.id} "${doc.title}" -> ${doc.owner_email} (${daysRemaining} дн. до завершення)`,
+      );
+
+      return {
+        document: this.withComputedStatus(updatedRow),
+        daysRemaining,
+      };
+    } catch (err) {
+      await client.query('ROLLBACK').catch((rollbackErr) => {
+        console.error('Failed to rollback triggerReminder transaction:', rollbackErr);
+      });
+      throw err;
+    } finally {
+      client.release();
     }
-
-    const daysRemaining = calculateDaysRemaining(doc.expires_at);
-
-    await this.pool.query(
-      `
-      INSERT INTO expiry_alerts (document_id, trigger_mode, days_remaining, recipient_email, channel)
-      VALUES ($1, $2, $3, $4, 'log')
-      `,
-      [doc.id, triggerMode, daysRemaining, doc.owner_email]
-    );
-
-    const updated = await this.pool.query<DocumentRow>(
-      `
-      UPDATE documents
-      SET last_notified_at = NOW(), status = $1
-      WHERE id = $2
-      RETURNING *
-      `,
-      [doc.status, doc.id]
-    );
-
-    const updatedRow = updated.rows[0];
-    if (!updatedRow) {
-      throw new Error('Failed to update document notification timestamp');
-    }
-
-    console.log(
-      `[REMINDER:${triggerMode.toUpperCase()}] Doc #${doc.id} "${doc.title}" -> ${doc.owner_email} (${daysRemaining} дн. до завершення)`
-    );
-
-    return {
-      document: this.withComputedStatus(updatedRow),
-      daysRemaining,
-    };
   }
 
   async listAlerts(limit = 30): Promise<ExpiryAlertRow[]> {

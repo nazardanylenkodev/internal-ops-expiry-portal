@@ -4,7 +4,13 @@ import dotenv from 'dotenv';
 import { Pool } from 'pg';
 import { DocumentsService } from './services/documentsService.js';
 import { createDocumentsRouter } from './routes/documentsRoutes.js';
+import { authMiddleware } from './middleware/auth.js';
+
 dotenv.config();
+
+if (!process.env.DATABASE_URL) {
+  throw new Error('DATABASE_URL environment variable is required');
+}
 
 const app = express();
 const port = Number(process.env.PORT) || 4000;
@@ -23,8 +29,12 @@ app.get('/api/health', async (_req, res) => {
   }
 });
 
-app.use('/api/documents', createDocumentsRouter(documentsService));
+app.use('/api/documents', authMiddleware, createDocumentsRouter(documentsService));
 
 app.listen(port, () => {
-  console.log(`Backend running on http://localhost:${port}`);
+  const authEnabled = Boolean(
+    process.env.API_KEY?.trim() ||
+      (process.env.BASIC_AUTH_USER?.trim() && process.env.BASIC_AUTH_PASSWORD?.trim()),
+  );
+  console.log(`Backend running on http://localhost:${port} (auth: ${authEnabled ? 'enabled' : 'disabled / local demo mode'})`);
 });
