@@ -201,6 +201,5 @@ Logs: `docker compose logs -f backend` · `docker compose logs -f worker`
 
 - Layered API, parameterized SQL, optional auth, rate limits, validation
 - CI: `.github/workflows/ci.yml`
-- [review.md](review.md) · [review-followup.md](review-followup.md)
 
 ISC — portfolio use; replace sample data before real deployment.
