@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import cron from 'node-cron';
 import { Pool } from 'pg';
+import { REMIND_COOLDOWN_MS } from '../shared/constants.js';
 import {
   calculateDaysRemaining,
   computeDocumentStatus,
@@ -27,7 +28,6 @@ if (!process.env.DATABASE_URL) {
 }
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const MS_PER_DAY = 1000 * 60 * 60 * 24;
 
 export async function runExpiryCheck() {
   const { rows } = await pool.query('SELECT * FROM documents ORDER BY id ASC');
@@ -44,7 +44,7 @@ export async function runExpiryCheck() {
     const shouldNotify = daysRemaining <= doc.reminder_days_before;
     const notifiedRecently =
       doc.last_notified_at &&
-      Date.now() - new Date(doc.last_notified_at).getTime() < MS_PER_DAY;
+      Date.now() - new Date(doc.last_notified_at).getTime() < REMIND_COOLDOWN_MS;
 
     if (shouldNotify && !notifiedRecently) {
       await pool.query(

@@ -77,7 +77,23 @@ const sampleDocuments = [
 ];
 
 async function runSeed() {
+  const forceReset = process.argv.includes('--force');
+
   try {
+    if (forceReset) {
+      await pool.query('TRUNCATE expiry_alerts, documents RESTART IDENTITY CASCADE');
+      console.log('Cleared existing documents and alerts (--force).');
+    } else {
+      const existing = await pool.query('SELECT COUNT(*)::int AS count FROM documents');
+      const count = existing.rows[0]?.count ?? 0;
+      if (count > 0) {
+        console.log(
+          `Skipping seed: ${count} document(s) already exist. Re-run with --force to reset and seed again.`,
+        );
+        return;
+      }
+    }
+
     for (const doc of sampleDocuments) {
       await pool.query(
         `

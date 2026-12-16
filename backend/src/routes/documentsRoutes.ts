@@ -1,8 +1,11 @@
 import { Router, type Request, type Response } from 'express';
+import { ReminderThrottleError } from '../errors.js';
+import { remindRateLimiter, writeRateLimiter } from '../middleware/rateLimit.js';
 import { DocumentsService, type CreateDocumentInput } from '../services/documentsService.js';
 import {
   assertDateRange,
   parseAlertsLimit,
+  parseDocumentStatusFilter,
   parsePositiveIntId,
   validateEmail,
   validateIsoDate,
@@ -17,6 +20,11 @@ function handleRouteError(res: Response, logPrefix: string, fallbackMessage: str
     res.status(err.statusCode).json({ error: err.message });
     return;
   }
+  if (err instanceof ReminderThrottleError) {
+    res.setHeader('Retry-After', String(err.retryAfterSeconds));
+    res.status(err.statusCode).json({ error: err.message });
+    return;
+  }
   console.error(`${logPrefix}:`, err);
   res.status(500).json({ error: fallbackMessage });
 }
@@ -27,8 +35,9 @@ export function createDocumentsRouter(service: DocumentsService): Router {
   router.get('/', async (req: Request, res: Response) => {
     try {
       const filters: { status?: string; search?: string } = {};
-      if (typeof req.query.status === 'string' && req.query.status.trim()) {
-        filters.status = req.query.status.trim();
+      const status = parseDocumentStatusFilter(req.query.status);
+      if (status && status !== 'all') {
+        filters.status = status;
       }
       if (typeof req.query.search === 'string' && req.query.search.trim()) {
         const searchValue = validateOptionalString(req.query.search, 'search', 200);
@@ -68,7 +77,7 @@ export function createDocumentsRouter(service: DocumentsService): Router {
     }
   });
 
-  router.post('/', async (req: Request, res: Response) => {
+  router.post('/', writeRateLimiter, async (req: Request, res: Response) => {
     try {
       const body = req.body ?? {};
       const title = validateRequiredString(body.title, 'title', 255);
@@ -106,7 +115,7 @@ export function createDocumentsRouter(service: DocumentsService): Router {
     }
   });
 
-  router.patch('/:id', async (req: Request, res: Response) => {
+  router.patch('/:id', writeRateLimiter, async (req: Request, res: Response) => {
     try {
       const id = parsePositiveIntId(String(req.params.id), 'id');
       const body = req.body ?? {};
@@ -173,7 +182,7 @@ export function createDocumentsRouter(service: DocumentsService): Router {
     }
   });
 
-  router.delete('/:id', async (req: Request, res: Response) => {
+  router.delete('/:id', writeRateLimiter, async (req: Request, res: Response) => {
     try {
       const id = parsePositiveIntId(String(req.params.id), 'id');
       const deleted = await service.deleteDocument(id);
@@ -187,7 +196,7 @@ export function createDocumentsRouter(service: DocumentsService): Router {
     }
   });
 
-  router.post('/:id/remind', async (req: Request, res: Response) => {
+  router.post('/:id/remind', remindRateLimiter, async (req: Request, res: Response) => {
     try {
       const id = parsePositiveIntId(String(req.params.id), 'id');
       const result = await service.triggerReminder(id, 'manual');

@@ -1,0 +1,108 @@
+openapi: 3.1.0
+info:
+  title: Internal Ops Document & Expiry API
+  version: 1.0.0
+  description: REST API for compliance document tracking, expiry status, and reminder audit logs.
+servers:
+  - url: http://localhost:4000
+paths:
+  /api/health:
+    get:
+      summary: Health check
+      responses:
+        '200':
+          description: API and database reachable
+  /api/documents:
+    get:
+      summary: List documents
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [all, active, expiring_soon, expired]
+        - in: query
+          name: search
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Document list
+    post:
+      summary: Create document
+      responses:
+        '201':
+          description: Created
+  /api/documents/alerts:
+    get:
+      summary: List recent expiry alerts
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+      responses:
+        '200':
+          description: Alert log entries
+  /api/documents/{id}:
+    get:
+      summary: Get document by id
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Document
+    patch:
+      summary: Update document
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Updated document
+    delete:
+      summary: Delete document
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Deleted
+  /api/documents/{id}/remind:
+    post:
+      summary: Trigger manual reminder (24h cooldown per document)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Reminder logged
+        '429':
+          description: Cooldown active
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: x-api-key
+    BearerAuth:
+      type: http
+      scheme: bearer
+security:
+  - ApiKeyAuth: []
+  - BearerAuth: []

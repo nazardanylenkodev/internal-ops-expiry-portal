@@ -145,9 +145,24 @@ body {
 .stat-value--expired { color: var(--expired-text); }
 
 /* Форма документа */
-.form-card {
-  padding: 1.35rem 1.5rem;
+.form-card,
+.form-section {
+  padding: 1.35rem 1.5rem 1.5rem;
   margin-bottom: 1.5rem;
+}
+
+.alerts-section {
+  margin-top: 1.5rem;
+}
+
+.alerts-section__header {
+  margin-bottom: 0;
+}
+
+
+.form-card .form-grid,
+.form-section .form-grid {
+  margin-top: 0.25rem;
 }
 
 .form-header {
@@ -232,8 +247,11 @@ body {
   display: flex;
   justify-content: flex-end;
   gap: 0.65rem;
-  margin-top: 0.25rem;
+  margin-top: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-color);
 }
+
 
 /* Кнопки */
 .btn {

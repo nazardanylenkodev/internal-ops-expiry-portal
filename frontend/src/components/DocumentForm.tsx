@@ -40,7 +40,7 @@ export function DocumentForm({
           owner_email: editingDocument.owner_email,
           reminder_days_before: editingDocument.reminder_days_before,
         }
-      : initialFormState
+      : initialFormState,
   );
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -58,6 +58,11 @@ export function DocumentForm({
       !form.owner_email.trim()
     ) {
       setFormError('Please fill in all required document fields.');
+      return;
+    }
+
+    if (form.expires_at < form.issued_at) {
+      setFormError('Expiration date must be on or after the issue date.');
       return;
     }
 
@@ -90,7 +95,7 @@ export function DocumentForm({
   }
 
   return (
-    <section className="card form-section">
+    <section className="card form-card">
       <div className="form-header">
         <h2 className="form-title">
           {editingDocument ? `Edit Document #${editingDocument.id}` : 'New Document'}
@@ -157,6 +162,7 @@ export function DocumentForm({
             className="input"
             type="date"
             value={form.expires_at}
+            min={form.issued_at || undefined}
             onChange={(e) => setForm({ ...form, expires_at: e.target.value })}
             required
           />
