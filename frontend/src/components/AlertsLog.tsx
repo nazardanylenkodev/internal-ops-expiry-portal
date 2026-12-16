@@ -13,8 +13,8 @@ function formatAlertDateTime(value: string): string {
 
 export function AlertsLog({ alerts, loading }: AlertsLogProps) {
   return (
-    <section className="card" style={{ marginTop: '1.5rem' }}>
-      <div className="form-header" style={{ padding: '1rem 1.25rem', marginBottom: 0 }}>
+    <section className="card form-card alerts-section">
+      <div className="form-header alerts-section__header">
         <h2 className="form-title">Sent Expiry Alerts Log (expiry_alerts)</h2>
         <span className="doc-meta">Latest {alerts.length} events</span>
       </div>

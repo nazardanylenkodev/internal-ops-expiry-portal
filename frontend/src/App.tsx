@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type {
   CreateDocumentPayload,
   DocumentStatus,
@@ -23,6 +23,8 @@ const STATUS_LABELS: Record<DocumentStatus, string> = {
   expired: 'Expired',
 };
 
+const SEARCH_DEBOUNCE_MS = 300;
+
 function formatDate(value: string | null): string {
   if (!value) return '—';
   const parsed = new Date(value);
@@ -38,47 +40,58 @@ function formatDateTime(value: string | null): string {
 }
 
 export function App() {
-  const [allDocuments, setAllDocuments] = useState<OpsDocument[]>([]);
+  const [counterDocuments, setCounterDocuments] = useState<OpsDocument[]>([]);
+  const [documents, setDocuments] = useState<OpsDocument[]>([]);
   const [alerts, setAlerts] = useState<ExpiryAlert[]>([]);
   const [statusFilter, setStatusFilter] = useState<DocumentStatus | 'all'>('all');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [editingDoc, setEditingDoc] = useState<OpsDocument | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [remindingId, setRemindingId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
+  const [tableLoading, setTableLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const reloadDocuments = useCallback(async () => {
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+
+  const refreshAll = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [docsData, alertsData] = await Promise.all([
+      const [allDocs, filteredDocs, alertsData] = await Promise.all([
         fetchDocuments({ status: 'all' }),
+        fetchDocuments({ status: statusFilter, search: debouncedSearch }),
         fetchExpiryAlerts(25),
       ]);
-      setAllDocuments(docsData);
+      setCounterDocuments(allDocs);
+      setDocuments(filteredDocs);
       setAlerts(alertsData);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load data');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [statusFilter, debouncedSearch]);
 
   useEffect(() => {
     let cancelled = false;
 
-    async function initialLoad() {
+    async function loadMeta() {
       setLoading(true);
       setError(null);
       try {
-        const [docsData, alertsData] = await Promise.all([
+        const [allDocs, alertsData] = await Promise.all([
           fetchDocuments({ status: 'all' }),
           fetchExpiryAlerts(25),
         ]);
         if (!cancelled) {
-          setAllDocuments(docsData);
+          setCounterDocuments(allDocs);
           setAlerts(alertsData);
         }
       } catch (err) {
@@ -92,43 +105,62 @@ export function App() {
       }
     }
 
-    void initialLoad();
+    void loadMeta();
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const filteredDocuments = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return allDocuments.filter((doc) => {
-      const matchesStatus = statusFilter === 'all' || doc.status === statusFilter;
-      if (!matchesStatus) return false;
-      if (!q) return true;
+  useEffect(() => {
+    let cancelled = false;
 
-      return (
-        doc.title.toLowerCase().includes(q) ||
-        doc.doc_type.toLowerCase().includes(q) ||
-        (doc.registration_number ?? '').toLowerCase().includes(q) ||
-        doc.owner_name.toLowerCase().includes(q) ||
-        doc.owner_email.toLowerCase().includes(q)
-      );
-    });
-  }, [allDocuments, statusFilter, search]);
+    async function loadFiltered() {
+      setTableLoading(true);
+      setError(null);
+      try {
+        const filteredDocs = await fetchDocuments({
+          status: statusFilter,
+          search: debouncedSearch,
+        });
+        if (!cancelled) {
+          setDocuments(filteredDocs);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to load documents');
+        }
+      } finally {
+        if (!cancelled) {
+          setTableLoading(false);
+        }
+      }
+    }
+
+    void loadFiltered();
+    return () => {
+      cancelled = true;
+    };
+  }, [statusFilter, debouncedSearch]);
 
   async function handleFormSubmit(payload: CreateDocumentPayload, editingId?: number) {
     setNotice(null);
     setError(null);
 
-    if (editingId !== undefined) {
-      await updateDocument(editingId, payload);
-      setNotice(`Document #${editingId} updated.`);
-      setEditingDoc(null);
-    } else {
-      await createDocument(payload);
-      setNotice(`Document "${payload.title}" added to the portal.`);
+    try {
+      if (editingId !== undefined) {
+        await updateDocument(editingId, payload);
+        setNotice(`Document #${editingId} updated.`);
+        setEditingDoc(null);
+      } else {
+        await createDocument(payload);
+        setNotice(`Document "${payload.title}" added to the portal.`);
+      }
+      await refreshAll();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to save document';
+      setError(message);
+      throw err;
     }
-
-    await reloadDocuments();
   }
 
   async function handleRemind(doc: OpsDocument) {
@@ -138,7 +170,7 @@ export function App() {
     try {
       await triggerDocumentReminder(doc.id);
       setNotice(`Reminder for "${doc.title}" sent to ${doc.owner_email}.`);
-      await reloadDocuments();
+      await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to send reminder');
     } finally {
@@ -159,13 +191,16 @@ export function App() {
         setEditingDoc(null);
       }
       setNotice(`Document "${doc.title}" deleted.`);
-      await reloadDocuments();
+      await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete document');
     } finally {
       setDeletingId(null);
     }
   }
+
+  const showTableLoading = tableLoading && documents.length === 0;
+  const isRefreshing = loading || tableLoading;
 
   return (
     <main className="portal-container">
@@ -179,15 +214,15 @@ export function App() {
         <button
           type="button"
           className="btn btn--secondary"
-          onClick={reloadDocuments}
-          disabled={loading}
+          onClick={() => void refreshAll()}
+          disabled={isRefreshing}
         >
-          {loading ? 'Refreshing...' : 'Refresh List'}
+          {isRefreshing ? 'Refreshing...' : 'Refresh List'}
         </button>
       </header>
 
       <StatusCounters
-        documents={allDocuments}
+        documents={counterDocuments}
         activeFilter={statusFilter}
         onSelectFilter={setStatusFilter}
       />
@@ -224,9 +259,9 @@ export function App() {
       {error && <div className="alert alert--error">{error}</div>}
 
       <section className="card table-wrap">
-        {loading && allDocuments.length === 0 ? (
+        {showTableLoading ? (
           <div className="empty-state">Loading documents...</div>
-        ) : filteredDocuments.length === 0 ? (
+        ) : documents.length === 0 ? (
           <div className="empty-state">No documents match the selected filters.</div>
         ) : (
           <table className="docs-table">
@@ -242,7 +277,7 @@ export function App() {
               </tr>
             </thead>
             <tbody>
-              {filteredDocuments.map((doc) => (
+              {documents.map((doc) => (
                 <tr key={doc.id}>
                   <td>
                     <div className="doc-title">{doc.title}</div>
@@ -278,7 +313,7 @@ export function App() {
                       <button
                         type="button"
                         className="btn btn--secondary btn--sm"
-                        onClick={() => handleRemind(doc)}
+                        onClick={() => void handleRemind(doc)}
                         disabled={remindingId === doc.id}
                       >
                         {remindingId === doc.id ? 'Sending...' : 'Remind'}
@@ -286,7 +321,7 @@ export function App() {
                       <button
                         type="button"
                         className="btn btn--danger-soft btn--sm"
-                        onClick={() => handleDelete(doc)}
+                        onClick={() => void handleDelete(doc)}
                         disabled={deletingId === doc.id}
                       >
                         {deletingId === doc.id ? 'Deleting...' : 'Delete'}

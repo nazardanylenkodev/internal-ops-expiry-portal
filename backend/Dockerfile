@@ -17,4 +17,17 @@ FROM base AS backend
 EXPOSE 4000
 CMD ["node", "dist/server.js"]
 
-FROM base AS worker
+FROM node:22-alpine AS worker
+
+WORKDIR /app
+
+COPY shared /app/shared
+COPY scripts/package*.json /app/scripts/
+RUN cd /app/scripts && npm ci --omit=dev
+
+COPY scripts/*.js /app/scripts/
+
+WORKDIR /app/scripts
+ENV NODE_ENV=production
+
+CMD ["node", "expiry-worker.js"]

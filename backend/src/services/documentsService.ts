@@ -1,4 +1,6 @@
 import type { Pool } from 'pg';
+import { REMIND_COOLDOWN_MS } from '../constants.js';
+import { ReminderThrottleError } from '../errors.js';
 import {
   calculateDaysRemaining,
   computeDocumentStatus,
@@ -71,7 +73,7 @@ export class DocumentsService {
       values.push(`%${filters.search.trim()}%`);
       const idx = values.length;
       conditions.push(
-        `(title ILIKE $${idx} OR doc_type ILIKE $${idx} OR COALESCE(registration_number, '') ILIKE $${idx} OR owner_name ILIKE $${idx})`
+        `(title ILIKE $${idx} OR doc_type ILIKE $${idx} OR COALESCE(registration_number, '') ILIKE $${idx} OR owner_name ILIKE $${idx})`,
       );
     }
 
@@ -204,7 +206,7 @@ export class DocumentsService {
     return (result.rowCount ?? 0) > 0;
   }
 
-async triggerReminder(
+  async triggerReminder(
     id: number,
     triggerMode: 'auto' | 'manual' = 'manual',
   ): Promise<{ document: DocumentRow; daysRemaining: number } | null> {
@@ -221,6 +223,18 @@ async triggerReminder(
       if (!rawDoc) {
         await client.query('ROLLBACK');
         return null;
+      }
+
+      if (triggerMode === 'manual' && rawDoc.last_notified_at) {
+        const elapsedMs = Date.now() - new Date(rawDoc.last_notified_at).getTime();
+        if (elapsedMs < REMIND_COOLDOWN_MS) {
+          await client.query('ROLLBACK');
+          const retryAfterSeconds = Math.ceil((REMIND_COOLDOWN_MS - elapsedMs) / 1000);
+          throw new ReminderThrottleError(
+            'A reminder was already sent for this document within the last 24 hours.',
+            retryAfterSeconds,
+          );
+        }
       }
 
       const doc = this.withComputedStatus(rawDoc);
@@ -252,7 +266,7 @@ async triggerReminder(
       await client.query('COMMIT');
 
       console.log(
-        `[REMINDER:${triggerMode.toUpperCase()}] Doc #${doc.id} "${doc.title}" -> ${doc.owner_email} (${daysRemaining} дн. до завершення)`,
+        `[REMINDER:${triggerMode.toUpperCase()}] Doc #${doc.id} "${doc.title}" -> ${doc.owner_email} (${daysRemaining} days remaining)`,
       );
 
       return {
@@ -275,7 +289,7 @@ async triggerReminder(
       SELECT
         a.id,
         a.document_id,
-        COALESCE(d.title, 'Видалений документ') AS document_title,
+        COALESCE(d.title, 'Deleted document') AS document_title,
         a.trigger_mode,
         a.days_remaining,
         a.recipient_email,

@@ -125,3 +125,23 @@ export function assertDateRange(issuedAt: string, expiresAt: string): void {
     throw new ValidationError('expires_at must be on or after issued_at');
   }
 }
+
+const DOCUMENT_STATUSES = ['active', 'expiring_soon', 'expired'] as const;
+export type DocumentStatusFilter = (typeof DOCUMENT_STATUSES)[number] | 'all';
+
+export function parseDocumentStatusFilter(raw: unknown): DocumentStatusFilter | undefined {
+  if (raw === undefined || raw === null) {
+    return undefined;
+  }
+  if (typeof raw !== 'string') {
+    throw new ValidationError('Invalid status: must be a string');
+  }
+  const value = raw.trim();
+  if (!value || value === 'all') {
+    return 'all';
+  }
+  if ((DOCUMENT_STATUSES as readonly string[]).includes(value)) {
+    return value as DocumentStatusFilter;
+  }
+  throw new ValidationError('Invalid status: must be all, active, expiring_soon, or expired');
+}
